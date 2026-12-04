@@ -237,7 +237,7 @@ const STEP={invite:0,shoot:1,decorate:2,save:3,bfile:3};
 /* Paste your free Metered "Open Relay" API key here so friends on strict networks (e.g. India <-> Nigeria mobile data) can still connect */
 const TURN_API_KEY=(window.PB_CONFIG||{}).turnKey||'';
 let ICE=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'}];
-async function loadIce(){if(!TURN_API_KEY)return;try{const r=await fetch('https://'+((window.PB_CONFIG||{}).turnHost||'openrelayproject.metered.ca')+'/api/v1/turn/credentials?apiKey='+TURN_API_KEY);ICE=ICE.concat(await r.json())}catch(e){console.warn('TURN unavailable')}}
+async function loadIce(){if(!TURN_API_KEY)return;try{const r=await fetch('https://'+((window.PB_CONFIG||{}).turnHost||'openrelayproject.metered.ca')+'/api/v1/turn/credentials?apiKey='+TURN_API_KEY);const j=await r.json();if(Array.isArray(j))ICE=ICE.concat(j.filter(x=>x&&x.urls))}catch(e){console.warn('TURN unavailable')}}
 const peerOpts=()=>({config:{iceServers:ICE}});
 let AC;function beep(f=880,d=.12,type='sine'){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=f;g.gain.value=.15;o.connect(g);g.connect(AC.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.stop(AC.currentTime+d)}catch(e){}}
 function flash(){const f=$('#flash');f.style.opacity=1;setTimeout(()=>f.style.opacity=0,120);beep(1400,.06,'square');setTimeout(()=>beep(500,.1,'square'),70)}
