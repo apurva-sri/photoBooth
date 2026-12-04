@@ -91,7 +91,7 @@ h1{background:linear-gradient(90deg,#ff5fa2,#8a6bff,#3fb6ff);-webkit-background-
 <div class="wrap">
   <h1>Faraway Photobooth</h1>
   <p class="sub">Two friends, two cities, one print. Take turns in front of the camera.</p>
-  <div id="steps" class="row"><span>Invite</span><span>Shoot</span><span>Decorate</span><span>Save</span></div>
+  <div id="steps" class="row"><span>Invite</span><span>Shoot</span><span>Decorate</span><span>Save</span><button class="btn" id="leave" style="padding:4px 14px;font-size:13px">Leave</button></div>
   <div class="layout">
     <div>
       <div class="panel">
@@ -195,7 +195,7 @@ h1{background:linear-gradient(90deg,#ff5fa2,#8a6bff,#3fb6ff);-webkit-background-
           <div class="row" style="margin-top:8px"><button class="btn" id="sBig">＋</button><button class="btn" id="sSmall">－</button><button class="btn" id="sRot">⟳</button><button class="btn" id="sDel">Delete</button><button class="btn" id="sClear">Clear all</button></div>
           <label>Caption</label><input type="text" id="cap" maxlength="40" value="miles apart, same frame">
           <p><button class="btn pink" id="toSave" style="width:100%">Next: Save</button></p>
-          <p style="text-align:center"><button class="btn" id="redo">Redo my last shot</button></p>
+          <p style="text-align:center"><button class="btn" id="redo">Redo my last shot</button> <button class="btn again">Retake all shots</button></p>
         </div>
 
         <div class="scr" id="save">
@@ -205,6 +205,7 @@ h1{background:linear-gradient(90deg,#ff5fa2,#8a6bff,#3fb6ff);-webkit-background-
             <button class="btn" id="gif">Download GIF</button>
             <button class="btn" id="sh">Share</button>
             <button class="btn" id="backDeco">Back to decorate</button>
+            <button class="btn again">Retake all shots</button>
           </div>
         </div>
 
@@ -272,7 +273,7 @@ function setRemote(st){$('#vfr').srcObject=st;setTimeout(netStat,1500)}
 function setupConn(c){
   S.conn=c;
   c.on('data',onMsg);
-  c.on('close',()=>{setNet('Reconnecting…');toast('Friend disconnected'+(S.me?'. Reconnecting…':''));if(S.me&&(S.tries=(S.tries|0)+1)<9)setTimeout(()=>S.relink&&S.relink(),2500)});
+  c.on('close',()=>{setNet('Reconnecting…');toast('Friend disconnected'+(S.me?'. Reconnecting…':''));if(S.me&&!S.left&&(S.tries=(S.tries|0)+1)<9)setTimeout(()=>S.relink&&S.relink(),2500)});
 }
 function initPhotos(){S.rows=ROWS[S.style];S.imgs=Array.from({length:S.rows},()=>[null,null]);S.turn=0}
 
@@ -322,6 +323,8 @@ function onMsg(m){
   else if(m.t==='cfg'){if(!S.started){S.style=m.style;S.shape=m.shape;S.cell=m.cell;S.names[0]=m.name;initPhotos();start()}}
   else if(m.t==='photo')place(m.i,m.data);
   else if(m.t==='redo')doRedo(m.i);
+  else if(m.t==='reset'){toast((m.name||'Your friend')+' started a new round');doReset()}
+  else if(m.t==='leave'){S.left=true;setNet('Friend left');toast((m.name||'Your friend')+' left the booth')}
   else if(m.t==='deco'){Object.assign(D,m.d);$('#cap').value=D.caption;if(S.screen==='decorate')buildDeco();draw()}
 }
 function doRedo(i){S.imgs[i>>1][i&1]=null;S.turn=i;S.redo=true;S.cap=null;show('shoot');update()}
@@ -574,6 +577,29 @@ let deferred;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;$('#inst').style.display='inline-block'});
 $('#inst').onclick=async()=>{if(!deferred)return;deferred.prompt();await deferred.userChoice;deferred=null;$('#inst').style.display='none'};
 if('serviceWorker' in navigator&&location.protocol==='https:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
+/* ---------- leave & retake all ---------- */
+function leave(){
+  if(!confirm('Leave this booth? Photos you have not saved will be lost.'))return;
+  try{send({t:'leave',name:S.names[S.me]})}catch(e){}
+  setTimeout(()=>{
+    try{S.call&&S.call.close()}catch(e){}try{S.conn&&S.conn.close()}catch(e){}try{S.peer&&S.peer.destroy()}catch(e){}
+    S.local&&S.local.getTracks().forEach(t=>t.stop());
+    location.replace(location.pathname);
+  },150);
+}
+$('#leave').onclick=leave;
+function doReset(){
+  S.imgs=S.imgs.map(r=>S.solo?[r[0],null]:[null,null]);
+  Object.assign(D,{look:'Natural',skin:0,frame:'#fffdf7',pattern:'Plain',stickers:'Stars',symbol:'♡',caption:'miles apart, same frame',hold:false,free:[]});
+  S.sel=-1;$('#cap').value=D.caption;$('#emo').value='';
+  S.cap=null;S.redo=false;S.turn=S.solo?S.me:0;pose();show('shoot');update();
+}
+document.querySelectorAll('.again').forEach(b=>b.onclick=()=>{
+  if(S.left&&!S.solo){toast('Your friend left. Start a new booth to shoot again.');return}
+  if(!confirm('Retake all shots? This clears the photos for both of you and starts again from shot 1.'))return;
+  send({t:'reset',name:S.names[S.me]});doReset();
+});
 
 /* ---------- init ---------- */
 const m=location.hash.match(/join=([A-Za-z0-9]{4,8})/);
