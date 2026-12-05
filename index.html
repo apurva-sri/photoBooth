@@ -120,6 +120,8 @@ h1{background:linear-gradient(90deg,#ff5fa2,#8a6bff,#3fb6ff);-webkit-background-
           <select id="shape"><option value="tall">Tall: best on phones</option><option value="square">Square</option><option value="wide">Wide</option></select>
           <label>Photo corners</label>
           <select id="cell"><option value="sq">Square</option><option value="round">Rounded</option><option value="oval">Oval</option></select>
+          <label>People in the booth</label>
+          <select id="ppl"><option value="2">2 people</option><option value="3">3 people</option></select>
           <p><button class="btn pink" id="doCreate">Create booth</button></p>
         </div>
 
@@ -162,14 +164,13 @@ h1{background:linear-gradient(90deg,#ff5fa2,#8a6bff,#3fb6ff);-webkit-background-
             <button class="btn green" id="wa">Share to WhatsApp</button>
             <button class="btn" id="cp">Copy invite</button>
           </div>
-          <p>Waiting for your friend to join. Keep this booth open. Voice chat starts when they join.</p>
+          <p id="joined">Waiting for your friend to join.</p><p>Keep this booth open. Voice chat starts when everyone has joined.</p>
         </div>
 
         <div class="scr" id="shoot">
           <div id="banner"></div>
-          <div class="vids">
+          <div class="vids" id="vbox">
             <div class="v"><video id="vme" autoplay playsinline muted></video><img id="capimg"><span class="tag">You</span><div id="cd"></div></div>
-            <div class="v"><video id="vfr" autoplay playsinline></video><span class="tag" id="ftag">Friend</span></div>
           </div>
           <div id="pose"></div>
           <div id="ctl">
@@ -232,7 +233,7 @@ const FILTERS={Natural:'none',Purikura:'brightness(1.12) contrast(.95) saturate(
 const POSES=['Surprised face!','Big smile','Peace sign','Silly face','Blow a kiss','Look cool','Wave hello'];
 const STICK={Stars:['✨','⭐'],Hearts:['💖','💗'],Flowers:['🌸','🌼'],None:[]};
 const FRAMES=[['Milk','#fffdf7'],['Sakura','#ffd3e4'],['Sky','#bfe0ff'],['Matcha','#cfe8b5'],['Night','#1b1b3a']];
-const S={me:0,names:['',''],style:'strip',shape:'tall',cell:'sq',sel:-1,rows:0,imgs:[],turn:0,conn:null,peer:null,local:null,code:'',cap:null,timer:3,busy:false,screen:'home'};
+const S={n:2,me:0,names:['',''],ids:[],conns:[],calls:[],streams:[],style:'strip',shape:'tall',cell:'sq',sel:-1,rows:0,imgs:[],turn:0,conn:null,peer:null,local:null,code:'',cap:null,timer:3,busy:false,screen:'home'};
 const D={look:'Natural',skin:0,frame:'#fffdf7',pattern:'Plain',stickers:'Stars',symbol:'♡',caption:'miles apart, same frame',hold:false,free:[]};
 const STEP={invite:0,shoot:1,decorate:2,save:3,bfile:3};
 /* Paste your free Metered "Open Relay" API key here so friends on strict networks (e.g. India <-> Nigeria mobile data) can still connect */
@@ -268,17 +269,17 @@ async function cam(){
   if(!S.local){S.local=new MediaStream();toast('No camera found. You can still use Upload.')}
   $('#vme').srcObject=S.local;
 }
-const send=o=>S.conn&&S.conn.open&&S.conn.send(o);
-function setRemote(st){$('#vfr').srcObject=st;setTimeout(netStat,1500)}
+const send=o=>{if(S.me===0)S.conns.forEach(c=>c&&c.open&&c.send(o));else S.conn&&S.conn.open&&S.conn.send(o)};
+function setRemote(j,st){S.streams[j]=st;const v=$('#vr'+j);if(v)v.srcObject=st;setTimeout(netStat,1500)}
 function setupConn(c){
   S.conn=c;
-  c.on('data',onMsg);
+  c.on('data',m=>onMsg(m,c));
   c.on('close',()=>{setNet('Reconnecting…');toast('Friend disconnected'+(S.me?'. Reconnecting…':''));if(S.me&&!S.left&&(S.tries=(S.tries|0)+1)<9)setTimeout(()=>S.relink&&S.relink(),2500)});
 }
-function initPhotos(){S.rows=ROWS[S.style];S.imgs=Array.from({length:S.rows},()=>[null,null]);S.turn=0}
+function initPhotos(){S.rows=ROWS[S.style];S.imgs=Array.from({length:S.rows},()=>Array(S.n).fill(null));S.turn=0}
 
 $('#doCreate').onclick=async()=>{
-  S.me=0;S.names[0]=$('#cn').value.trim()||'Friend 1';S.names[1]='';
+  S.me=0;S.n=S.asyncStart?2:+$('#ppl').value;S.names=Array(S.n).fill('');S.names[0]=$('#cn').value.trim()||'Friend 1';S.conns=Array(S.n).fill(null);
   S.shape=$('#shape').value;S.cell=$('#cell').value;initPhotos();
   if(S.asyncStart){S.solo='first';S.turn=0;await cam();start();return}
   await Promise.all([cam(),loadIce(),libs()]).catch(()=>{});if(!window.Peer)return;startHost();
@@ -289,13 +290,13 @@ function startHost(){
   p.on('error',e=>{if(e.type==='unavailable-id')startHost();else toast('Connection problem: '+e.type)});
   p.on('open',()=>{
     const link=location.href.split('#')[0].split('?')[0]+'#join='+S.code;
-    S.link=link;$('#code').textContent=S.code;$('#qr').innerHTML='';
+    S.ids[0]=p.id;S.link=link;$('#code').textContent=S.code;$('#qr').innerHTML='';
     if(window.QRCode)new QRCode($('#qr'),{text:link,width:168,height:168});
-    show('invite');
+    show('invite');$('#joined').textContent=S.n>2?'Waiting for 2 friends to join.':'Waiting for your friend to join.';
   });
   p.on('disconnected',()=>p.reconnect());
-  p.on('connection',c=>{if(S.conn&&S.conn.open&&S.conn.peer!==c.peer){c.close();return}setupConn(c)});
-  p.on('call',call=>{call.answer(S.local);watch(call);call.on('stream',setRemote)});
+  p.on('connection',c=>setupConn(c));
+  p.on('call',call=>{call.answer(S.local);watchCall(call,call.metadata&&call.metadata.idx)});
 }
 const inviteText=()=>`Join my photobooth! Code ${S.code}\n${S.link}`;
 $('#wa').onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(inviteText()),'_blank');
@@ -304,39 +305,52 @@ $('#cp').onclick=async()=>{try{await navigator.clipboard.writeText(inviteText())
 $('#doJoin').onclick=async()=>{
   const code=$('#jc').value.trim().toUpperCase();
   if(code.length<4){toast('Enter the booth code');return}
-  S.me=1;S.names[1]=$('#jn').value.trim()||'Friend 2';S.code=code;
+  S.me=1;S.myName=$('#jn').value.trim()||'Friend';S.code=code;
   show('wait');await Promise.all([cam(),loadIce(),libs()]).catch(()=>{});if(!window.Peer){show('join');return}
   const p=S.peer=new Peer(undefined,peerOpts());
   p.on('error',()=>{toast('Could not connect. Check the code.');show('join')});
   const link=()=>{
     const c=p.connect('fpb-'+code,{reliable:true});
-    setupConn(c);c.on('open',()=>send({t:'hello',name:S.names[1]}));
-    const call=p.call('fpb-'+code,S.local);watch(call);call.on('stream',setRemote);
+    setupConn(c);c.on('open',()=>send({t:'hello',name:S.myName}));
   };
+  p.on('call',call=>{call.answer(S.local);watchCall(call,call.metadata&&call.metadata.idx)});
   p.on('open',link);p.on('disconnected',()=>p.reconnect());
   S.relink=()=>p.disconnected?p.reconnect():link();
 };
 
-function onMsg(m){
+function onMsg(m,c){
   S.tries=0;
-  if(m.t==='hello'){S.names[1]=m.name;send({t:'cfg',style:S.style,shape:S.shape,cell:S.cell,name:S.names[0]});if(!S.started)start()}
-  else if(m.t==='cfg'){if(!S.started){S.style=m.style;S.shape=m.shape;S.cell=m.cell;S.names[0]=m.name;initPhotos();start()}}
+  if(S.me===0&&c&&['photo','redo','reset','deco','leave'].includes(m.t))S.conns.forEach(x=>x&&x!==c&&x.open&&x.send(m));
+  if(m.t==='hello'&&S.me===0){
+    let idx=S.ids.indexOf(c.peer);
+    if(idx<1){idx=S.conns.findIndex((x,k)=>k>0&&!(x&&x.open));
+      if(idx<1){c.send({t:'full'});setTimeout(()=>c.close(),400);return}
+      S.ids[idx]=c.peer}
+    S.conns[idx]=c;S.names[idx]=m.name;
+    c.send({t:'cfg',idx,n:S.n,style:S.style,shape:S.shape,cell:S.cell,names:S.names});
+    const got=S.conns.filter(x=>x&&x.open).length;
+    $('#joined').textContent=`${got} of ${S.n-1} joined`;
+    if(got===S.n-1){const st={t:'start',names:S.names,ids:S.ids};if(S.started)c.send(st);else{send(st);start()}}
+  }
+  else if(m.t==='full'){toast('This booth is full');show('join')}
+  else if(m.t==='cfg'){S.me=m.idx;S.n=m.n;S.names=m.names;if(!S.started){S.style=m.style;S.shape=m.shape;S.cell=m.cell;initPhotos();$('#waitMsg').textContent='Waiting for everyone to join…';show('wait')}}
+  else if(m.t==='start'){S.names=m.names;S.ids=m.ids;if(!S.started)start();callPeers()}
   else if(m.t==='photo')place(m.i,m.data);
   else if(m.t==='redo')doRedo(m.i);
   else if(m.t==='reset'){toast((m.name||'Your friend')+' started a new round');doReset()}
   else if(m.t==='leave'){S.left=true;setNet('Friend left');toast((m.name||'Your friend')+' left the booth')}
   else if(m.t==='deco'){Object.assign(D,m.d);$('#cap').value=D.caption;if(S.screen==='decorate')buildDeco();draw()}
 }
-function doRedo(i){S.imgs[i>>1][i&1]=null;S.turn=i;S.redo=true;S.cap=null;show('shoot');update()}
-function start(){S.started=true;$('#vfr').parentElement.style.display=S.solo?'none':'block';try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}$('#ftag').textContent=S.names[1-S.me];pose();show('shoot');update()}
+function doRedo(i){S.imgs[i/S.n|0][i%S.n]=null;S.turn=i;S.redo=true;S.cap=null;show('shoot');update()}
+function start(){S.started=true;buildPanes();try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{})}catch(e){}pose();show('shoot');update()}
 
 /* ---------- shooting ---------- */
 function pose(){$('#pose').textContent='Pose idea: '+POSES[Math.random()*POSES.length|0]}
 function update(){
   if(S.screen!=='shoot')return;
-  const total=S.rows*2;
+  const total=S.rows*S.n;
   if(S.turn>=total){setTimeout(()=>{if(S.solo==='first')show('bfile');else{show('decorate');buildDeco()}},700);return}
-  const who=S.turn&1,row=S.turn>>1,mine=who===S.me;
+  const who=S.turn%S.n,row=S.turn/S.n|0,mine=who===S.me;
   $('#banner').textContent=(mine?'Your turn':S.names[who]+"'s turn")+` · shot ${row+1} of ${S.rows}`;
   $('#banner').classList.toggle('other',!mine);
   $('#ctl').style.display=mine?'flex':'none';
@@ -360,7 +374,7 @@ function grab(src,mirror){
   return c.toDataURL('image/jpeg',.88);
 }
 $('#shutter').onclick=async()=>{
-  if(S.busy||(S.turn&1)!==S.me)return;S.busy=true;
+  if(S.busy||S.turn%S.n!==S.me)return;S.busy=true;
   for(let t=S.timer;t>0;t--){$('#cd').textContent=t;beep(660,.08);await sleep(1000)}
   $('#cd').textContent='';
   flash();const d=grab($('#vme'),true);S.busy=false;
@@ -378,8 +392,8 @@ $('#file').onchange=e=>{
   im.onload=()=>{S.cap=grab(im,false);update()};im.src=URL.createObjectURL(f);e.target.value='';
 };
 function place(i,data){
-  const im=new Image();S.turn=S.redo?S.rows*2:S.solo?i+2:Math.max(S.turn,i+1);S.redo=false;
-  im.onload=()=>{S.imgs[i>>1][i&1]=im;update();draw()};im.src=data;
+  const im=new Image();S.turn=S.redo?S.rows*S.n:S.solo?i+S.n:Math.max(S.turn,i+1);S.redo=false;
+  im.onload=()=>{S.imgs[i/S.n|0][i%S.n]=im;update();draw()};im.src=data;
   update();
 }
 
@@ -388,13 +402,13 @@ $('#mic').onclick=()=>{
   const t=S.local.getAudioTracks();if(!t.length){toast('No microphone');return}
   const on=!t[0].enabled;t.forEach(x=>x.enabled=on);$('#mic').textContent=on?'Mic on':'Mic off';
 };
-$('#spk').onclick=()=>{const v=$('#vfr');v.muted=!v.muted;$('#spk').textContent=v.muted?'Speaker off':'Speaker on'};
+$('#spk').onclick=()=>{const vs=document.querySelectorAll('#vbox video:not(#vme)'),m=!(vs[0]&&vs[0].muted);vs.forEach(v=>v.muted=m);$('#spk').textContent=m?'Speaker off':'Speaker on'};
 
 /* ---------- drawing ---------- */
 function draw(cv=$('#pv'),upto=1e9){
   if(!S.rows)return;
-  const R=RATIO[S.shape],CW=360,CH=Math.round(CW/R),P=36,G=6,F=150,rows=S.rows;
-  const W=P*2+CW*2+G,H=P+rows*CH+(rows-1)*G+F;
+  const R=RATIO[S.shape],CW=S.n>2?270:360,CH=Math.round(CW/R),P=36,G=6,F=150,rows=S.rows;
+  const N=S.n,W=P*2+CW*N+G*(N-1),H=P+rows*CH+(rows-1)*G+F;
   cv.width=W;cv.height=H;const c=cv.getContext('2d');
   const film=D.pattern==='Film',dark=film||D.frame==='#1b1b3a',tc=dark?'#fff':'#1f2160';
   c.fillStyle=film?'#1b1b3a':D.frame;c.fillRect(0,0,W,H);
@@ -404,8 +418,8 @@ function draw(cv=$('#pv'),upto=1e9){
   if(D.pattern==='Checks')for(let y=0;y<H;y+=36)for(let x=0;x<W;x+=36)if((x+y)/36%2===0)c.fillRect(x,y,36,36);
   if(D.pattern==='Stripes')for(let x=0;x<W;x+=40)c.fillRect(x,0,20,H);
   const look=D.hold?'Natural':D.look,skin=D.hold?0:D.skin;
-  for(let r=0;r<rows;r++)for(let k=0;k<2;k++){
-    const x=P+k*(CW+G),y=P+r*(CH+G),im=(r*2+k<upto)&&S.imgs[r]&&S.imgs[r][k];
+  for(let r=0;r<rows;r++)for(let k=0;k<N;k++){
+    const x=P+k*(CW+G),y=P+r*(CH+G),im=(r*N+k<upto)&&S.imgs[r]&&S.imgs[r][k];
     c.save();cellPath(c,x,y,CW,CH);c.clip();
     if(im){
       c.filter=FILTERS[look];c.drawImage(im,x,y,CW,CH);
@@ -417,15 +431,15 @@ function draw(cv=$('#pv'),upto=1e9){
     c.restore();
     c.strokeStyle='rgba(255,255,255,.8)';c.setLineDash([6,5]);c.lineWidth=2;cellPath(c,x,y,CW,CH);c.stroke();c.setLineDash([]);
   }
-  if((S.screen==='invite'||S.screen==='shoot')&&S.turn<rows*2){
-    const r=S.turn>>1,k=S.turn&1;c.strokeStyle='#ff5c9a';c.lineWidth=6;
+  if((S.screen==='invite'||S.screen==='shoot')&&S.turn<rows*N){
+    const r=S.turn/N|0,k=S.turn%N;c.strokeStyle='#ff5c9a';c.lineWidth=6;
     cellPath(c,P+k*(CW+G),P+r*(CH+G),CW,CH);c.stroke();
   }
   c.textAlign='center';c.fillStyle=tc;
   const by=P+rows*CH+(rows-1)*G;
   c.font='600 44px Caveat,cursive';c.fillText(D.caption,W/2,by+58);
   c.font='700 28px Fredoka,sans-serif';
-  c.fillText(`${S.names[0]||'Friend 1'} ${D.symbol} ${S.names[1]||'Friend 2'}`,W/2,by+98);
+  c.fillText(Array.from({length:N},(_,k)=>S.names[k]||'Friend '+(k+1)).join(' '+D.symbol+' '),W/2,by+98);
   c.font='16px Fredoka,sans-serif';
   c.fillText(new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}),W/2,by+126);
   drawFree(c,W,H,cv===$('#pv'));
@@ -473,7 +487,7 @@ const holdOn=()=>{D.hold=true;draw()},holdOff=()=>{D.hold=false;draw()};
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('#hold').addEventListener(ev,holdOff));
 $('#reset').onclick=()=>{D.look='Natural';D.skin=0;buildDeco();draw();sync()};
 $('#toSave').onclick=()=>show('save');
-$('#redo').onclick=()=>{const i=S.rows*2-2+S.me;send({t:'redo',i});doRedo(i)};
+$('#redo').onclick=()=>{const i=S.rows*S.n-S.n+S.me;send({t:'redo',i});doRedo(i)};
 $('#backDeco').onclick=()=>show('decorate');
 
 /* ---------- save ---------- */
@@ -527,7 +541,7 @@ function makeGif(fr,w,h,dl){const o=[],b=(...a)=>{for(const v of a)o.push(v)},w1
   b(59);return new Blob([new Uint8Array(o)],{type:'image/gif'})}
 $('#gif').onclick=async()=>{
   toast('Making your GIF…');await sleep(60);
-  const T=document.createElement('canvas'),O=document.createElement('canvas'),n=S.rows*2,fr=[],dl=[];
+  const T=document.createElement('canvas'),O=document.createElement('canvas'),n=S.rows*S.n,fr=[],dl=[];
   for(let u=1;u<=n;u++){draw(T,u);if(u===1){O.width=340;O.height=Math.round(T.height*340/T.width)}
     const x=O.getContext('2d');x.drawImage(T,0,0,O.width,O.height);fr.push(x.getImageData(0,0,O.width,O.height).data);dl.push(u===n?250:70);await sleep(0)}
   const a=document.createElement('a');a.href=URL.createObjectURL(makeGif(fr,O.width,O.height,dl));a.download=`photobooth-${S.code}.gif`;a.click();toast('GIF saved');
@@ -559,7 +573,12 @@ $('#shb').onclick=()=>{const f=new File([bfBlob()],`booth-${S.names[0]}.json`,{t
 
 /* ---------- connection status ---------- */
 function setNet(t){$('#net').textContent=t}
-function watch(call){S.call=call;call.on('close',()=>setNet('Reconnecting…'))}
+function watchCall(call,j){if(j==null)return;S.calls[j]=call;S.call=call;call.on('stream',st=>setRemote(j,st));call.on('close',()=>setNet('Reconnecting…'))}
+function callPeers(){if(S.solo||!S.peer)return;for(let j=0;j<S.me;j++){const o=S.calls[j];if(!S.ids[j]||(o&&o.open))continue;watchCall(S.peer.call(S.ids[j],S.local,{metadata:{idx:S.me}}),j)}}
+function buildPanes(){const box=$('#vbox');[...box.children].slice(1).forEach(e=>e.remove());if(S.solo)return;
+  for(let j=0;j<S.n;j++){if(j===S.me)continue;const d=document.createElement('div');d.className='v';
+    d.innerHTML=`<video id="vr${j}" autoplay playsinline></video><span class="tag"></span>`;d.querySelector('.tag').textContent=S.names[j]||'Friend';box.append(d);
+    if(S.streams[j])$('#vr'+j).srcObject=S.streams[j]}}
 async function netStat(){
   const pc=S.call&&S.call.peerConnection;if(!pc)return;
   try{const st=await pc.getStats();let pair;const c={};
@@ -590,7 +609,7 @@ function leave(){
 }
 $('#leave').onclick=leave;
 function doReset(){
-  S.imgs=S.imgs.map(r=>S.solo?[r[0],null]:[null,null]);
+  S.imgs=S.imgs.map(r=>S.solo?[r[0],null]:Array(S.n).fill(null));
   Object.assign(D,{look:'Natural',skin:0,frame:'#fffdf7',pattern:'Plain',stickers:'Stars',symbol:'♡',caption:'miles apart, same frame',hold:false,free:[]});
   S.sel=-1;$('#cap').value=D.caption;$('#emo').value='';
   S.cap=null;S.redo=false;S.turn=S.solo?S.me:0;pose();show('shoot');update();
